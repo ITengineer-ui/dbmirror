@@ -27,7 +27,7 @@ def test_postgres_mirror_roundtrip():
         src.execute("DELETE FROM orders WHERE id > 450")
         src.commit()
         rep = sync.reconcile(s, m, 100)
-        assert rep.errors == [] and rep.buckets_fixed == 2
+        assert rep.errors == [] and rep.buckets_fixed == 3  # 2 (row 250), 4 (trimmed), 5 (emptied)
         got = sorted(pg.execute("SELECT id, customer, amount FROM orders").fetchall())
         assert got == sorted(src.execute("SELECT * FROM orders").fetchall())
         assert sync.reconcile(s, m, 100).buckets_fixed == 0
