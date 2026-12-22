@@ -36,13 +36,24 @@ class Mirror:
     def __init__(self, conn, dialect: Dialect = SQLITE, batch: int = 5000):
         self.conn, self.d, self.batch = conn, dialect, batch
         self._exec("""CREATE TABLE IF NOT EXISTS _mirror_table_state (
-            tbl TEXT PRIMARY KEY, rows BIGINT, last_full REAL, last_verified REAL, last_fixed REAL, error TEXT)""")
+            tbl TEXT PRIMARY KEY, rows BIGINT, last_full DOUBLE PRECISION, last_verified DOUBLE PRECISION,
+            last_fixed DOUBLE PRECISION, error TEXT)""")
         self._exec("""CREATE TABLE IF NOT EXISTS _mirror_bucket_state (
             tbl TEXT, bucket BIGINT, cnt BIGINT, digest TEXT, PRIMARY KEY (tbl, bucket))""")
         self._exec("""CREATE TABLE IF NOT EXISTS _mirror_runs (
-            kind TEXT, started REAL, finished REAL, tables INTEGER, buckets_checked INTEGER,
+            kind TEXT, started DOUBLE PRECISION, finished DOUBLE PRECISION, tables INTEGER, buckets_checked INTEGER,
             buckets_fixed INTEGER, fixes TEXT, errors TEXT)""")
+        if self.d.name == "postgres":
+            self._widen_timestamps()
         self.conn.commit()
+
+    def _widen_timestamps(self) -> None:
+        """Mirrors created by 1.0.0 kept epoch seconds in REAL: 4 bytes in PostgreSQL, i.e. 128-second steps."""
+        old = self._exec("SELECT table_name, column_name FROM information_schema.columns "
+                         "WHERE table_schema = current_schema() AND data_type = 'real' "
+                         "AND table_name IN ('_mirror_table_state', '_mirror_runs')").fetchall()
+        for table, column in old:
+            self._exec(f"ALTER TABLE {self.d.q(table)} ALTER COLUMN {self.d.q(column)} TYPE DOUBLE PRECISION")
 
     # ------------------------------------------------------------------ low level
     def _exec(self, sql: str, params=()):

@@ -1,6 +1,7 @@
 """Same scenario against a real PostgreSQL mirror. Runs when DBMIRROR_PG_DSN is set (CI provides one)."""
 import os
 import sqlite3
+import time
 
 import pytest
 
@@ -31,3 +32,22 @@ def test_postgres_mirror_roundtrip():
         got = sorted(pg.execute("SELECT id, customer, amount FROM orders").fetchall())
         assert got == sorted(src.execute("SELECT * FROM orders").fetchall())
         assert sync.reconcile(s, m, 100).buckets_fixed == 0
+
+def test_timestamps_keep_seconds_and_old_mirrors_are_upgraded():
+    psycopg = pytest.importorskip("psycopg")
+    with psycopg.connect(DSN) as pg:
+        pg.execute("DROP TABLE IF EXISTS _mirror_table_state, _mirror_bucket_state, _mirror_runs")
+        # the bookkeeping tables exactly as 1.0.0 created them
+        pg.execute("CREATE TABLE _mirror_table_state (tbl TEXT PRIMARY KEY, rows BIGINT, last_full REAL, "
+                   "last_verified REAL, last_fixed REAL, error TEXT)")
+        pg.execute("CREATE TABLE _mirror_runs (kind TEXT, started REAL, finished REAL, tables INTEGER, "
+                   "buckets_checked INTEGER, buckets_fixed INTEGER, fixes TEXT, errors TEXT)")
+        pg.execute("INSERT INTO _mirror_runs VALUES ('reconcile', 1000, 1000, 1, 1, 0, '', '')")
+        pg.commit()
+        m = Mirror(pg, POSTGRES)
+        assert m.last_run("reconcile")["finished"] == 1000          # history survives the upgrade
+        before = time.time()
+        m.log_run("reconcile", before)
+        assert before <= m.last_run("reconcile")["finished"] <= time.time()
+        m.set_state("orders", last_full=before)
+        assert m.state()[0]["last_full"] == before
